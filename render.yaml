@@ -1,0 +1,10 @@
+# Settings for Render (render.com). The free plan sleeps after 15 minutes without players.
+services:
+  - type: web
+    name: tarmac-apex
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /

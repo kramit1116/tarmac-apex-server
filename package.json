@@ -1,0 +1,10 @@
+{
+  "name": "tarmac-apex-server",
+  "version": "1.0.0",
+  "description": "Connects the players of Tarmac Apex: rooms with codes, and passes on where every car is.",
+  "main": "server.js",
+  "private": true,
+  "scripts": { "start": "node server.js", "test": "node --test --test-timeout=10000 --test-force-exit" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "ws": "^8.18.0" }
+}
