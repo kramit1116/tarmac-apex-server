@@ -46,9 +46,9 @@ test('rooms: codes, names, limits, settings', async (t) => {
   const { all: [a, b], code } = await room(s.port, 2);
   assert.match(code, /^[A-Z]{4}$/);
   b.send({ t: 'set', track: 2, laps: 5 });                    // not the host, so ignored
-  a.send({ t: 'set', track: 1, laps: 99, level: 2, ai: false, equal: false });
+  a.send({ t: 'set', track: 1, laps: 99, level: 2, ai: false, equal: false, police: true });
   const r = await b.next('room', (m) => m.set.track !== 0);
-  assert.deepStrictEqual(r.set, { track: 1, laps: 5, level: 2, ai: false, equal: false });
+  assert.deepStrictEqual(r.set, { track: 1, laps: 5, level: 2, ai: false, equal: false, police: true });
   assert.deepStrictEqual(r.players.map((p) => p.name), ['Ana', 'Ana 2']);
   const c = await client(s.port);
   c.send({ t: 'join', v: VERSION, code: 'ZZZ' });
@@ -155,4 +155,49 @@ test('lost connections: coming back, and a new host who takes the AI cars', asyn
   b.send({ t: 'bye' });
   await wait(50);
   assert.equal(s.rooms.size, 0);
+});
+
+test('the police: places after the grid, the helicopter, older games', async (t) => {
+  const s = await start(0, quick);
+  t.after(() => s.stop());
+  const { all: [a, b], code } = await room(s.port, 2);
+  a.send({ t: 'start', ai: [{ name: 'JUNO', car: 3, paint: 1 }], cops: 3 });      // not switched on
+  assert.equal((await b.next('start')).slots.length, 3);
+  for (const c of [a, b]) { c.send({ t: 'ready' }); c.send({ t: 'lobby' }); }
+  await a.next('room', (m) => m.state === 'room' && m.players.every((p) => p.where === 'room'));
+  a.send({ t: 'set', track: 3, laps: 1, level: 1, ai: true, equal: true, police: true });
+  a.send({ t: 'start', ai: [{ name: 'JUNO', car: 3, paint: 1 }], cops: 99 });
+  const st = await b.next('start');
+  assert.deepStrictEqual(st.slots.map((x) => !!x.cop), [false, false, false, true, true, true]);
+  assert.ok(st.slots.slice(3).every((x) => x.ai && x.owner === 1 && x.name === 'POLICE'));
+  // Only the one who drives the police may fire
+  a.heard.length = 0;
+  b.send({ t: 'fire', slot: 0, route: -1, list: [[1, 2, 3]] });
+  a.send({ t: 'fire', slot: 1, route: -1, list: [[500.5, -3, 20.5], ['x', 99, null], [1, 2, 3], [4, 5, 6]] });
+  const f = await b.next('fire');
+  assert.deepStrictEqual(f, { t: 'fire', slot: 1, route: -1, list: [[500.5, -3, 20.5], [0, 20, 0], [1, 2, 3]] });
+  a.send(Buffer.concat([3, 4, 5].map(state)));                // and its cars are passed on
+  await wait(150);
+  assert.ok(b.cars.some((d) => d[0] === 3 && d.length === RECORD * 3));
+  assert.ok(!a.heard.some((m) => m.t === 'fire'));
+  const hit = { t: 'hit', slot: 4, push: [1, 0, 0], lift: 7, side: 1 };
+  b.send(hit);                                                // a police car can be knocked out
+  assert.equal((await a.next('hit')).slot, 4);
+  a.send({ t: 'bye' });                                       // the police goes on with the next player
+  assert.equal((await b.next('own', (m) => m.slot === 4)).owner, 2);
+  // Version 1 has rooms of its own
+  const old = await client(s.port);
+  old.send({ t: 'join', v: 1, code });
+  assert.equal((await old.next('no')).why, 'version');
+  old.send({ t: 'new', v: 1, name: 'Old' });
+  const r = await old.next('room');
+  assert.deepStrictEqual(Object.keys(r.set).sort(), ['ai', 'equal', 'laps', 'level', 'track']);
+  const other = await client(s.port);
+  other.send({ t: 'join', v: VERSION, code: r.code });
+  assert.equal((await other.next('no')).why, 'version');
+  other.send({ t: 'join', v: 1, code: r.code, name: 'Old 2' });
+  await other.next('hello');
+  old.send({ t: 'set', track: 2, laps: 1, level: 1, ai: true, equal: true, police: true });
+  old.send({ t: 'start', ai: [], cops: 3 });
+  assert.equal((await other.next('start')).slots.length, 2);
 });

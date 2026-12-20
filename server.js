@@ -8,9 +8,11 @@ const os = require('os');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = 1;            // has to match NET_VERSION in scripts/net.gd
+const VERSION = 2;            // has to match NET_VERSION in scripts/net.gd
+const OLDEST = 1;             // older games may still play, in rooms of their own: 1 = up to 0.10.1, without police
 const RECORD = 34;
 const MAX_CARS = 10;
+const MAX_COPS = 3;
 const MAX_ROOMS = 40;
 const MAX_SOCKETS = 150;
 const TICK = 50;              // ms between two bundles of car states
@@ -61,7 +63,7 @@ function start(port, options = {}) {
 
   function describe(room) {
     return {
-      t: 'room', code: room.code, host: room.host, state: room.state, set: room.set,
+      t: 'room', v: room.version, code: room.code, host: room.host, state: room.state, set: room.set,
       players: [...room.players.values()].map((p) => ({
         id: p.id, name: p.name, car: p.car, paint: p.paint,
         where: !p.ws ? 'away' : p.racing ? (p.finished ? 'finished' : 'racing') : 'room',
@@ -152,6 +154,9 @@ function start(port, options = {}) {
       const j = crypto.randomInt(i + 1);
       [list[i], list[j]] = [list[j], list[i]];
     }
+    // The police is not on the grid: its places come after all the others
+    const cops = room.version >= 2 && room.set.police ? int(m.cops, 0, MAX_COPS, 0) : 0;
+    for (let i = 0; i < cops; i++) list.push({ owner: room.host, ai: true, cop: true, name: 'POLICE', car: 0, paint: 0 });
     room.slots = list.map((s, i) => ({ ...s, slot: i, state: null, fresh: false, time: 0 }));
     room.state = 'loading';
     clearTimeout(room.late);
@@ -170,7 +175,7 @@ function start(port, options = {}) {
 
   const startOf = (room) => ({
     t: 'start', n: room.races, set: room.set,
-    slots: room.slots.map(({ slot, owner, ai, name, car, paint }) => ({ slot, owner, ai, name, car, paint })),
+    slots: room.slots.map(({ slot, owner, ai, cop, name, car, paint }) => ({ slot, owner, ai, ...(cop && { cop }), name, car, paint })),
   });
 
   function go(room) {
@@ -210,6 +215,7 @@ function start(port, options = {}) {
     set(p, m) {
       if (p.room.host !== p.id) return;
       p.room.set = { track: int(m.track, 0, 20, 0), laps: int(m.laps, 1, 5, 2), level: int(m.level, 0, 2, 1), ai: !!m.ai, equal: !!m.equal };
+      if (p.room.version >= 2) p.room.set.police = !!m.police;
       update(p.room);
     },
     start(p, m) {
@@ -238,7 +244,12 @@ function start(port, options = {}) {
       say(owner, { t: 'hit', slot: s.slot, by: mine.slot, push, lift: num(m.lift, 0, 14, 7), side: num(m.side, -1, 1, 1) });
     },
     down(p, m) {
-      if (slotOf(p, m.slot)) tell(p.room, { t: 'down', slot: m.slot, by: int(m.by, 0, MAX_CARS, 0) }, p);
+      if (slotOf(p, m.slot)) tell(p.room, { t: 'down', slot: m.slot, by: int(m.by, 0, MAX_CARS + MAX_COPS, 0) }, p);
+    },
+    fire(p, m) {                                       // the police helicopter, which the one who drives the police aims
+      if (!p.room.slots.some((s) => s.cop && s.owner === p.id) || !Array.isArray(m.list)) return;
+      const list = m.list.slice(0, 3).map((e) => [num(e?.[0], 0, 1e5, 0), num(e?.[1], -20, 20, 0), num(e?.[2], 0, 36000, 0)]);
+      tell(p.room, { t: 'fire', slot: int(m.slot, 0, MAX_CARS, 0), route: int(m.route, -1, 60, -1), list }, p);
     },
     lobby(p) {                                         // back to the room, perhaps in the middle of the race
       const room = p.room;
@@ -262,16 +273,17 @@ function start(port, options = {}) {
 
   function greet(ws, m) {
     if (m.t !== 'new' && m.t !== 'join' && m.t !== 'back') return;
-    if (m.v !== VERSION) return refuse(ws, 'version');
+    if (!Number.isInteger(m.v) || m.v < OLDEST || m.v > VERSION) return refuse(ws, 'version');
     if (m.t === 'new') {
       if (rooms.size >= MAX_ROOMS) return refuse(ws, 'crowded');
-      const room = { code: newCode(), players: new Map(), last: 0, host: 0, races: 0, goAt: 0, state: 'room', slots: [], wait: null, late: null, set: { track: 0, laps: 2, level: 1, ai: true, equal: true } };
+      const room = { version: m.v, code: newCode(), players: new Map(), last: 0, host: 0, races: 0, goAt: 0, state: 'room', slots: [], wait: null, late: null, set: { track: 0, laps: 2, level: 1, ai: true, equal: true, ...(m.v >= 2 && { police: false }) } };
       rooms.set(room.code, room);
       return enter(ws, room, m);
     }
     if (m.t === 'join') {
       const room = rooms.get(String(m.code ?? '').toUpperCase());
       if (!room) return refuse(ws, 'code');
+      if (room.version !== m.v) return refuse(ws, 'version');
       if (room.players.size >= MAX_CARS) return refuse(ws, 'full');
       return enter(ws, room, m);
     }
@@ -294,7 +306,7 @@ function start(port, options = {}) {
   }
 
   function states(p, data) {
-    if (data.length === 0 || data.length % RECORD !== 0 || data.length > RECORD * MAX_CARS) return;
+    if (data.length === 0 || data.length % RECORD !== 0 || data.length > RECORD * (MAX_CARS + MAX_COPS)) return;
     for (let i = 0; i < data.length; i += RECORD) {
       const s = slotOf(p, data[i]);
       if (!s) continue;
