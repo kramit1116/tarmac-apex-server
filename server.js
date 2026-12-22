@@ -8,8 +8,8 @@ const os = require('os');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = 3;            // has to match NET_VERSION in scripts/net.gd
-const OLDEST = 1;             // older games may still play, in rooms of their own: 1 = up to 0.10.1, without police; 2 = 0.11.0, with the old roads
+const VERSION = 4;            // has to match NET_VERSION in scripts/net.gd
+const OLDEST = 2;             // older games may still play, in rooms of their own: 2 = 0.11.0, with the old roads; 3 = 0.13.0, without Volcano Escape and Sakura Express
 const RECORD = 34;
 const MAX_CARS = 10;
 const MAX_COPS = 3;
@@ -158,7 +158,7 @@ function start(port, options = {}) {
       [list[i], list[j]] = [list[j], list[i]];
     }
     // The police is not on the grid: its places come after all the others
-    const cops = room.version >= 2 && room.set.police ? int(m.cops, 0, MAX_COPS, 0) : 0;
+    const cops = room.set.police ? int(m.cops, 0, MAX_COPS, 0) : 0;
     for (let i = 0; i < cops; i++) list.push({ owner: room.host, ai: true, cop: true, name: 'POLICE', car: 0, paint: 0 });
     room.slots = list.map((s, i) => ({ ...s, slot: i, state: null, fresh: false, time: 0 }));
     room.state = 'loading';
@@ -218,7 +218,7 @@ function start(port, options = {}) {
     set(p, m) {
       if (p.room.host !== p.id) return;
       p.room.set = { track: int(m.track, 0, 20, 0), laps: int(m.laps, 1, 5, 2), level: int(m.level, 0, 2, 1), ai: !!m.ai, equal: !!m.equal };
-      if (p.room.version >= 2) p.room.set.police = !!m.police;
+      p.room.set.police = !!m.police;
       if (p.room.version >= 3) p.room.set.rules = int(m.rules, 0, 3, 0);      // classic, ghost, slipstream or both
       update(p.room);
     },
@@ -280,7 +280,7 @@ function start(port, options = {}) {
     if (!Number.isInteger(m.v) || m.v < OLDEST || m.v > VERSION) return refuse(ws, 'version');
     if (m.t === 'new') {
       if (rooms.size >= MAX_ROOMS) return refuse(ws, 'crowded');
-      const room = { version: m.v, code: newCode(), players: new Map(), last: 0, host: 0, races: 0, goAt: 0, state: 'room', slots: [], wait: null, late: null, set: { track: 0, laps: 2, level: 1, ai: true, equal: true, ...(m.v >= 2 && { police: false }), ...(m.v >= 3 && { rules: 0 }) } };
+      const room = { version: m.v, code: newCode(), players: new Map(), last: 0, host: 0, races: 0, goAt: 0, state: 'room', slots: [], wait: null, late: null, set: { track: 0, laps: 2, level: 1, ai: true, equal: true, police: false, ...(m.v >= 3 && { rules: 0 }) } };
       rooms.set(room.code, room);
       return enter(ws, room, m);
     }

@@ -185,21 +185,23 @@ test('the police: places after the grid, the helicopter, older games', async (t)
   assert.equal((await a.next('hit')).slot, 4);
   a.send({ t: 'bye' });                                       // the police goes on with the next player
   assert.equal((await b.next('own', (m) => m.slot === 4)).owner, 2);
-  // Version 1 has rooms of its own
+  // Version 1 is no longer served, version 2 has rooms of its own
   const old = await client(s.port);
-  old.send({ t: 'join', v: 1, code });
-  assert.equal((await old.next('no')).why, 'version');
   old.send({ t: 'new', v: 1, name: 'Old' });
+  assert.equal((await old.next('no')).why, 'version');
+  old.send({ t: 'join', v: 2, code });
+  assert.equal((await old.next('no')).why, 'version');
+  old.send({ t: 'new', v: 2, name: 'Old' });
   const r = await old.next('room');
-  assert.deepStrictEqual(Object.keys(r.set).sort(), ['ai', 'equal', 'laps', 'level', 'track']);
+  assert.deepStrictEqual(Object.keys(r.set).sort(), ['ai', 'equal', 'laps', 'level', 'police', 'track']);
   const other = await client(s.port);
   other.send({ t: 'join', v: VERSION, code: r.code });
   assert.equal((await other.next('no')).why, 'version');
-  other.send({ t: 'join', v: 1, code: r.code, name: 'Old 2' });
+  other.send({ t: 'join', v: 2, code: r.code, name: 'Old 2' });
   await other.next('hello');
   old.send({ t: 'set', track: 2, laps: 1, level: 1, ai: true, equal: true, police: true });
   old.send({ t: 'start', ai: [], cops: 3 });
-  assert.equal((await other.next('start')).slots.length, 2);
+  assert.equal((await other.next('start')).slots.length, 5);
 });
 
 test('car styles: passed on at the start, cleaned, and never to older versions', async (t) => {
@@ -217,7 +219,7 @@ test('car styles: passed on at the start, cleaned, and never to older versions',
   assert.deepStrictEqual(of('Ana').style, [4, 7, 3, 27, 1, 2, 0, 5]);
   assert.deepStrictEqual(of('Ben').style, [1, 0, 99, 0, 0, 2, 0, 5]);
   assert.ok(!('style' in of('JUNO')));
-  for (const v of [2, 1]) {
+  for (const v of [2]) {
     const old = await client(s.port);
     old.send({ t: 'new', v, name: 'Old', car: 1, paint: 1, style: [4, 7, 3, 27, 1, 2, 0, 5] });
     await old.next('room');
