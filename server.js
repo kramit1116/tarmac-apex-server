@@ -8,11 +8,12 @@ const os = require('os');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
-const VERSION = 2;            // has to match NET_VERSION in scripts/net.gd
-const OLDEST = 1;             // older games may still play, in rooms of their own: 1 = up to 0.10.1, without police
+const VERSION = 3;            // has to match NET_VERSION in scripts/net.gd
+const OLDEST = 1;             // older games may still play, in rooms of their own: 1 = up to 0.10.1, without police; 2 = 0.11.0, with the old roads
 const RECORD = 34;
 const MAX_CARS = 10;
 const MAX_COPS = 3;
+const STYLE = 8;              // finish, design, second colour, number, rims, calipers, glass, glow (from version 3 on)
 const MAX_ROOMS = 40;
 const MAX_SOCKETS = 150;
 const TICK = 50;              // ms between two bundles of car states
@@ -45,6 +46,7 @@ function start(port, options = {}) {
   // --- small helpers ------------------------------------------------------
   const num = (v, lo, hi, or) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : or);
   const int = (v, lo, hi, or) => Math.round(num(v, lo, hi, or));
+  const style = (v) => (Array.isArray(v) && v.length === STYLE ? v.map((n) => int(n, 0, 99, 0)) : null);
   const label = (v, or) => {
     const s = String(v ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 12);
     return s || or;
@@ -76,6 +78,7 @@ function start(port, options = {}) {
     p.name = label(m.name, 'Driver');
     p.car = int(m.car, 0, 99, 0);
     p.paint = int(m.paint, 0, 99, 0);
+    p.style = style(m.style);
   }
 
   // --- rooms --------------------------------------------------------------
@@ -147,7 +150,7 @@ function start(port, options = {}) {
     const humans = here(room);
     const ai = (Array.isArray(m.ai) ? m.ai : []).slice(0, Math.max(0, MAX_CARS - humans.length));
     const list = [
-      ...humans.map((p) => ({ owner: p.id, ai: false, name: p.name, car: p.car, paint: p.paint })),
+      ...humans.map((p) => ({ owner: p.id, ai: false, name: p.name, car: p.car, paint: p.paint, style: p.style })),
       ...ai.map((a) => ({ owner: room.host, ai: true, name: label(a?.name, 'AI'), car: int(a?.car, 0, 99, 0), paint: int(a?.paint, 0, 99, 0) })),
     ];
     for (let i = list.length - 1; i > 0; i--) {      // the grid is drawn by lot
@@ -175,7 +178,7 @@ function start(port, options = {}) {
 
   const startOf = (room) => ({
     t: 'start', n: room.races, set: room.set,
-    slots: room.slots.map(({ slot, owner, ai, cop, name, car, paint }) => ({ slot, owner, ai, ...(cop && { cop }), name, car, paint })),
+    slots: room.slots.map(({ slot, owner, ai, cop, name, car, paint, style: s }) => ({ slot, owner, ai, ...(cop && { cop }), name, car, paint, ...(s && room.version >= 3 && { style: s }) })),
   });
 
   function go(room) {
@@ -216,6 +219,7 @@ function start(port, options = {}) {
       if (p.room.host !== p.id) return;
       p.room.set = { track: int(m.track, 0, 20, 0), laps: int(m.laps, 1, 5, 2), level: int(m.level, 0, 2, 1), ai: !!m.ai, equal: !!m.equal };
       if (p.room.version >= 2) p.room.set.police = !!m.police;
+      if (p.room.version >= 3) p.room.set.rules = int(m.rules, 0, 3, 0);      // classic, ghost, slipstream or both
       update(p.room);
     },
     start(p, m) {
@@ -276,7 +280,7 @@ function start(port, options = {}) {
     if (!Number.isInteger(m.v) || m.v < OLDEST || m.v > VERSION) return refuse(ws, 'version');
     if (m.t === 'new') {
       if (rooms.size >= MAX_ROOMS) return refuse(ws, 'crowded');
-      const room = { version: m.v, code: newCode(), players: new Map(), last: 0, host: 0, races: 0, goAt: 0, state: 'room', slots: [], wait: null, late: null, set: { track: 0, laps: 2, level: 1, ai: true, equal: true, ...(m.v >= 2 && { police: false }) } };
+      const room = { version: m.v, code: newCode(), players: new Map(), last: 0, host: 0, races: 0, goAt: 0, state: 'room', slots: [], wait: null, late: null, set: { track: 0, laps: 2, level: 1, ai: true, equal: true, ...(m.v >= 2 && { police: false }), ...(m.v >= 3 && { rules: 0 }) } };
       rooms.set(room.code, room);
       return enter(ws, room, m);
     }

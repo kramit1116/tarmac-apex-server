@@ -46,9 +46,9 @@ test('rooms: codes, names, limits, settings', async (t) => {
   const { all: [a, b], code } = await room(s.port, 2);
   assert.match(code, /^[A-Z]{4}$/);
   b.send({ t: 'set', track: 2, laps: 5 });                    // not the host, so ignored
-  a.send({ t: 'set', track: 1, laps: 99, level: 2, ai: false, equal: false, police: true });
+  a.send({ t: 'set', track: 1, laps: 99, level: 2, ai: false, equal: false, police: true, rules: 7 });
   const r = await b.next('room', (m) => m.set.track !== 0);
-  assert.deepStrictEqual(r.set, { track: 1, laps: 5, level: 2, ai: false, equal: false, police: true });
+  assert.deepStrictEqual(r.set, { track: 1, laps: 5, level: 2, ai: false, equal: false, police: true, rules: 3 });
   assert.deepStrictEqual(r.players.map((p) => p.name), ['Ana', 'Ana 2']);
   const c = await client(s.port);
   c.send({ t: 'join', v: VERSION, code: 'ZZZ' });
@@ -200,4 +200,33 @@ test('the police: places after the grid, the helicopter, older games', async (t)
   old.send({ t: 'set', track: 2, laps: 1, level: 1, ai: true, equal: true, police: true });
   old.send({ t: 'start', ai: [], cops: 3 });
   assert.equal((await other.next('start')).slots.length, 2);
+});
+
+test('car styles: passed on at the start, cleaned, and never to older versions', async (t) => {
+  const s = await start(0, quick);
+  t.after(() => s.stop());
+  const { all: [a, b] } = await room(s.port, 2);
+  a.send({ t: 'me', name: 'Ana', car: 1, paint: 2, style: [4, 7, 3, 27, 1, 2, 0, 5] });
+  b.send({ t: 'me', name: 'Ben', car: 2, paint: 3, style: [1, 'x', 999, -4, null, 2.4, 0, 5] });
+  await a.next('room', (m) => m.players.some((p) => p.name === 'Ben'));
+  a.send({ t: 'set', track: 4, laps: 1, level: 1, ai: true, equal: true, police: false });
+  a.send({ t: 'start', ai: [{ name: 'JUNO', car: 3, paint: 1 }] });
+  const r = await b.next('start');
+  assert.equal(r.set.track, 4);                               // the fifth track
+  const of = (name) => r.slots.find((x) => x.name === name);
+  assert.deepStrictEqual(of('Ana').style, [4, 7, 3, 27, 1, 2, 0, 5]);
+  assert.deepStrictEqual(of('Ben').style, [1, 0, 99, 0, 0, 2, 0, 5]);
+  assert.ok(!('style' in of('JUNO')));
+  for (const v of [2, 1]) {
+    const old = await client(s.port);
+    old.send({ t: 'new', v, name: 'Old', car: 1, paint: 1, style: [4, 7, 3, 27, 1, 2, 0, 5] });
+    await old.next('room');
+    old.send({ t: 'start', ai: [] });
+    const x = (await old.next('start')).slots[0];
+    assert.equal(x.name, 'Old');
+    assert.ok(!('style' in x));
+  }
+  for (const bad of [[1, 2], 'abc', { length: 8 }, Array(400).fill(1)]) a.send({ t: 'me', name: 'Ana', car: 1, paint: 2, style: bad });
+  a.send({ t: 'me', name: 'Still', car: 1, paint: 2 });
+  await b.next('room', (m) => m.players.some((p) => p.name === 'Still'));
 });
